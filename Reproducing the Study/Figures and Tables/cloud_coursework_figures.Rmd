@@ -14,8 +14,6 @@ Group 18 applied bioinformatics and cloud computing figures.
 
 ```{r}
 library(tidyverse)
-library(RColorBrewer)
-library(ggrepel)
 library(pheatmap)
 library(VennDiagram)
 ```
