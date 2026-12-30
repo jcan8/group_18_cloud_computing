@@ -1,0 +1,413 @@
+---
+title: "group_18_figures.rmd"
+output: html_document
+date: "2026-12-26"
+---
+
+Group 18 applied bioinformatics and cloud computing figures.
+1a CuffDiff volcano plot
+1b Deseq2 volcano plot
+2a Heat map
+2b Dendrogram
+3 Venn diagram
+4 PCA plot
+
+```{r}
+library(tidyverse)
+library(RColorBrewer)
+library(ggrepel)
+library(pheatmap)
+library(VennDiagram)
+```
+
+1a. CuffDiff volcano plot
+
+```{r}
+df <- data.frame(read_tsv("gene_exp_diff"))
+View(df)
+
+unique(df$log2.fold_change.)
+
+# Only retaining values where CuffDiff statistical analysis was performed 
+dfclean <- df %>%
+  filter(status == "OK")
+
+# Identifying infinite log2FC and setting to NA
+dfclean %>%
+  filter(is.infinite(log2.fold_change.))
+# 176 infinite values identified 
+dfclean$log2.fold_change.[is.infinite(dfclean$log2.fold_change.)] <- NA
+
+# P-values of NA cannot be plotted so must be removed
+dfclean %>%
+  filter(is.na(p_value))
+# No NA p-values present
+
+# creating the columns needed for a volcano plot by putting p-values on a log scale, creating a column to group each 
+# time point comparison and a column for p-value significance 
+dfclean <- dfclean %>%
+  mutate(
+    neg_log10_p = -log10(p_value),
+    significance = case_when(
+      q_value < 0.05 & abs(log2.fold_change.) > 1 ~ "Significant",
+      TRUE ~ "Not significant"
+    ),
+    comparison = factor(paste(sample_1, "vs", sample_2),
+      levels = c(
+        "6h vs 14h",
+        "14h vs 26h",
+        "6h vs 26h"
+    )
+    )
+  )
+
+# Plotting volcano plot
+ggplot(
+  dfclean,
+  aes(
+    x = log2.fold_change.,
+    y = neg_log10_p,
+    colour = significance
+  )
+) +
+  geom_point(alpha = 0.6, size = 1.5) +
+  facet_wrap(~ comparison) +
+  geom_hline(
+    yintercept = -log10(0.05),
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = c(-1, 1),
+    linetype = "dashed"
+  ) +
+  scale_colour_manual(
+    values = c(
+      "Significant" = "blue",
+      "Not significant" = "grey"
+    )
+  ) +
+  labs(
+    title = "Differential Gene Expression",
+    x = "Log2 Fold Change",
+    y = "-Log10(p-value)",
+    colour = "Significance"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    strip.text = element_text(face = "bold")
+  )
+```
+  
+1b. Deseq2 volcano plot
+
+```{r}
+
+# Importing each Deseq2 csv result file and adjusting layout for easier manipulation/plotting
+dsq6_14 <- read_csv("deseq2_14h_vs_6h.csv")
+dsf_6_14 <- as.data.frame(dsq6_14) %>%
+  rownames_to_column("gene") %>%
+  mutate(comparison = "6h vs 14h")
+
+dsq14_26 <- read_csv("deseq2_26h_vs_14h.csv")
+dsf_14_26 <- as.data.frame(dsq14_26) %>%
+  rownames_to_column("gene") %>%
+  mutate(comparison = "14h vs 26h")
+
+dsq6_26 <- read_csv("deseq2_26h_vs_6h.csv")
+dsf_6_26 <- as.data.frame(dsq6_26) %>%
+  rownames_to_column("gene") %>%
+  mutate(comparison = "6h vs 26h")
+
+# Combine results
+dsf <- bind_rows(
+  dsf_6_14,
+  dsf_14_26,
+  dsf_6_26
+)
+
+# CLeaning the data to allow it to be plotted
+dsfclean <- dsf %>%
+  filter(
+    !is.na(padj),
+    is.finite(log2FoldChange),
+    is.finite(padj)
+  )
+
+dsfclean <- dsfclean %>%
+  mutate(
+    neg_log10_padj = -log10((padj)
+    ),
+
+    significance = case_when(
+      padj < 0.05 & abs(log2FoldChange) > 1 ~ "Significant",
+      TRUE ~ "Not significant"
+    ),
+
+    comparison = factor(
+      comparison,
+      levels = c(
+        "6h vs 14h",
+        "14h vs 26h",
+        "6h vs 26h"
+      )
+    )
+  )
+
+# Plotting the volcano plot
+ggplot(
+  dsfclean,
+  aes(
+    x = log2FoldChange,
+    y = neg_log10_padj,
+    colour = significance
+  )
+) +
+  geom_point(alpha = 0.6, size = 1.5) +
+
+  facet_wrap(~ comparison) +
+
+  geom_hline(
+    yintercept = -log10(0.05),
+    linetype = "dashed"
+  ) +
+
+  geom_vline(
+    xintercept = c(-1, 1),
+    linetype = "dashed"
+  ) +
+
+  scale_colour_manual(
+    values = c(
+      "Significant" = "blue",
+      "Not significant" = "grey"
+    )
+  ) +
+
+  labs(
+    title = "Differential Gene Expression (DESeq2)",
+    x = "Log2 Fold Change",
+    y = "-Log10(adjusted p-value)",
+    colour = "Significance"
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    strip.text = element_text(face = "bold")
+  )
+```
+
+2a + b. Heat map with genes ordered following the paper and heat map with genes naturally clustered with dendrogram
+
+```{r}
+# Ordered list of genes to plot based on figure 1C of the paper
+ genes <- c("TDH3", "FBA1", "GPM1", "TPI1", "PGI1", "ENO1", "PGK1", "TDH2", "FBP1", "ERT1", "SDL1", "GPM3", "GPM2", "TDH1", "MDH2", "PYC1", "PCK1")
+
+# data frame containing FPKM data at each time point and each repeat as a measure of expression to be plotted
+dfheat <- data.frame(read_tsv("genes.read_group_tracking"))
+
+# dfheat does not have gene names so gene_exp_diff used as a reference to add these.
+df <- data.frame(read_tsv("gene_exp_diff"))
+trackingids <- df %>%
+  filter(gene %in% genes) %>%
+  distinct(gene, test_id)
+trackingids <- trackingids %>%
+  rename("tracking_id" = "test_id")
+
+# Selecting the data for the 17 genes to be plotted
+dfheat <- dfheat %>%
+  filter(tracking_id %in% trackingids$tracking_id)
+
+# Adding a column of gene names to label the plot
+dfheat <- dfheat %>% 
+  left_join(trackingids %>%
+    select(tracking_id, gene),
+    by = "tracking_id"
+  )
+dfheat <- dfheat %>%
+  relocate(gene, .before =1)
+
+# Rearranging data into a matrix for plotting with each gene as a row and each repeat as a column
+fpkm_matrix <- dfheat %>%
+  select(gene, condition, replicate, FPKM) %>%
+  mutate(
+    sample = paste0(condition, "_rep", replicate)
+  ) %>%
+  select(-condition, -replicate) %>%
+  pivot_wider(
+    names_from = sample,
+    values_from = FPKM
+  )
+mat_heat <- as.matrix(fpkm_matrix[, -1])
+rownames(mat_heat) <- fpkm_matrix$gene
+
+# Ordering rows to match the paper
+mat_heat <- mat_heat[genes, , drop = FALSE]
+
+# Renaming repeats to count from 1 rather than 0
+colnames(mat_heat)<- c("6h_rep1", "6h_rep2", "6h_rep3", "14h_rep1", "14h_rep2", "14h_rep3", "26h_rep1", "26h_rep2", "26h_rep3")
+
+# log scaling and calculating Z-scores
+mat_log <- log2(mat_heat + 0.01)
+z_matrix <- t(scale(t(mat_log)))
+
+# Plotting the heatmap
+pheatmap(
+  z_matrix,
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  clustering_distance_rows = "correlation",
+  clustering_method = "complete",
+  color = colorRampPalette(
+    #c("#ffffd7", "#fda769", "#9c3a57")
+    c("#ffeda0","#fd8d3d", "#bd0026")
+  )(100),
+  breaks = seq(-2, 2, length.out = 101),
+  border_color = NA
+)
+
+# To preserve the order of genes as in the paper row clustering had to be disabled which unfortunately prevents a dendrogram from being plotted
+
+pheatmap(
+  z_matrix,
+  cluster_rows = TRUE,
+  cluster_cols = FALSE,
+  clustering_distance_rows = "correlation",
+  clustering_method = "complete",
+  color = colorRampPalette(
+    #c("#ffffd7", "#fda769", "#9c3a57")
+    c("#ffeda0","#fd8d3d", "#bd0026")
+  )(100),
+  breaks = seq(-2, 2, length.out = 101),
+  border_color = NA
+)
+```
+2b. Dendrogram plotted separately as retaining the row order in the heatmap means the dendrogram could not be plotted automatically (cluster_rows = FALSE)
+
+```{r}
+z_raw <- t(scale(t(mat_heat)))
+raw_dist <- dist(z_raw, method = "euclidean")
+raw_clust <- hclust(raw_dist, method = "complete")
+plot(
+  as.dendrogram(row_clust),
+  horiz = TRUE,
+  main = "Gene expression clustering",
+  xlab = "Euclidean distance",
+  cex = 0.8,
+  leaflab = "perpendicular"
+)
+```
+
+
+3. Venn diagram
+
+```{r, fig.width=5, fig.height=5, out.width="100%"}
+# Importing data
+df <- data.frame(read_tsv("gene_exp_diff"))
+
+# Extracting DEGs with q-values <= 0.05 for each difference in time points
+deg6_14 <- df %>%
+  filter(status == "OK", sample_1 == "6h", sample_2 == "14h",
+         q_value <= 0.05) %>%
+  pull(gene) %>%
+  unique()
+  
+deg14_26 <- df %>%
+  filter(status == "OK", sample_1 == "14h", sample_2 == "26h",
+         q_value <= 0.05) %>%
+  pull(gene) %>%
+  unique()
+
+deg6_26 <- df %>%
+  filter(status == "OK", sample_1 == "6h", sample_2 == "26h",
+         q_value <= 0.05) %>%
+  pull(gene) %>%
+  unique()
+
+# Creating a list to be plotted
+vennlist <- list("6h vs 26h" = deg6_26, "6h vs 14h" = deg6_14, "14h vs 26h" = deg14_26)
+
+# Plotting Venn diagram
+venn_obj <- venn.diagram(
+  x = vennlist,
+  filename = NULL,
+  reverse = TRUE,
+  fill = c("#99cc99", "#ff9999", "#9999ff"),
+  alpha = 0.7,
+  lwd = 0,
+  euler.d = FALSE,
+  scaled = FALSE
+)
+venn_obj
+
+```
+
+4. PCA plot
+
+```{r}
+# Arranging data into a matrix
+dfheat <- read_tsv("genes.read_group_tracking")
+
+PCA_data <- dfheat %>%
+  select(tracking_id, condition, replicate, FPKM) %>%
+  mutate(
+    sample = paste0(condition, "_rep_", replicate)
+  ) %>%
+  select(-condition, -replicate) %>%
+  pivot_wider(
+    names_from = sample,
+    values_from = FPKM
+  )
+
+fpkm_matrix <- PCA_data %>%
+  select(
+    `6h_rep_0`, `6h_rep_1`, `6h_rep_2`,
+    `14h_rep_0`, `14h_rep_1`, `14h_rep_2`,
+    `26h_rep_0`, `26h_rep_1`, `26h_rep_2`
+  ) %>%
+  as.matrix()
+
+rownames(fpkm_matrix) <- PCA_data$tracking_id
+
+log_pca <- log2(fpkm_matrix + 1)
+
+# Performing principle component analysis
+pca <- prcomp(
+  t(log_pca),
+  center = TRUE,
+  scale. = FALSE
+)
+# arranging the data for plotting
+pca_data <- as.data.frame(pca$x)
+
+pca_data$sample <- rownames(pca_data)
+
+pca_data$timepoint <- factor(
+  sub("_rep_.*", "", pca_data$sample),
+  levels = c("6h", "14h", "26h")
+)
+
+# Calculating variance
+variance <- pca$sdev^2 / sum(pca$sdev^2) * 100
+
+# Plotting the PCA plot
+ggplot(pca_data, aes(x = PC1, y = PC2,
+                     colour = timepoint,
+                     label = sample)) +
+  geom_point(size = 4) +
+  geom_text(vjust = -0.8, size = 3, show.legend = FALSE) +
+  labs(
+    title = "PCA of yeast RNA-seq expression profiles",
+    x = paste0("PC1 (", round(variance[1], 1), "%)"),
+    y = paste0("PC2 (", round(variance[2], 1), "%)"),
+    colour = "Time point"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5)
+  )
+```
+
+
